@@ -72,3 +72,29 @@ Local only: `habit_metrics, dimension_metrics, day_metrics, daily_insights` (der
 
 ## Not in v1
 Multi-user, sharing, server-side search, sync of settings, history/undo beyond latest version.
+
+## MCP-ready (not built, not exposed)
+Decision 2026-12-23: keep the code shaped so an MCP server (the protocol an AI assistant uses to call an
+app's features as tools) can be added later; build and expose nothing until the app's purpose is settled.
+
+- **Where it would run:** as one more sync client on a trusted device (the laptop, or c4v3 next to the relay),
+  holding the sync passphrase like the PWA does. Never inside `cave_sync.py`: the relay only sees ciphertext,
+  and that must stay true.
+- **The tool boundary already exists:** `web/js/model.js` is the action layer and uses no browser APIs
+  (`crypto.js` uses Web Crypto, which Node also has). Only `web/js/db.js` is browser storage (IndexedDB). A
+  later MCP process swaps `db.js` for a file-backed store with the same exports (`tables`, `write`, `keyOf`,
+  `syncOnce`) and maps tools 1:1:
+
+  | MCP tool | model.js |
+  |---|---|
+  | `today` (read) | `habitsToday`, `tasksToday`, `activeEntry` |
+  | `time_summary` (read) | `entriesBetween`, `minutesByDimension` |
+  | `list_notes` (read) | `notes` |
+  | `add_task` / `complete_task` | `addTask`, `setTaskDone` |
+  | `check_in_habit` | `checkIn` (habit advance still done by the Kotlin apps) |
+  | `start_timer` / `stop_timer` | `startTimer`, `stopTimer` |
+  | `add_note` | `addNote` |
+- **Keep it so:** no DOM or IndexedDB calls in `model.js`; every write goes through `db.write` (so it syncs and
+  is captured); new features add a model function first, UI second.
+- **When exposed:** local stdio first (no network port); write tools behind a confirm; a separate token from
+  the relay's.
