@@ -65,6 +65,7 @@ dependencies {
     // tree accessors - and which was only ever declared here because this is a plain JVM module,
     // not because the platform's own org.json was reachable.
     implementation(libs.serialization.json)
+    api(project(":core:sync"))
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)

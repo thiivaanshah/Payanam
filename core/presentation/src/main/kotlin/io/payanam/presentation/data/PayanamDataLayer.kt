@@ -148,6 +148,9 @@ interface PayanamDataLayer {
      * needs a repaint is not handed a session controller.
      */
     val timeTrackingWidgetRefresher: TimeTrackingWidgetRefresher
+
+    /** Fork-only (Cave sync): raw SQL access for the sync engine; null = this layer does not sync. */
+    val syncPort: io.payanam.sync.SqlPort? get() = null
 }
 
 /**
@@ -175,6 +178,7 @@ object LocalDataLayer {
     /** Installs [layer] process-wide. Call once from the app's startup path. */
     fun install(layer: PayanamDataLayer) {
         current = layer
+        io.payanam.presentation.sync.CaveSync.attach(layer)
     }
 
     /**

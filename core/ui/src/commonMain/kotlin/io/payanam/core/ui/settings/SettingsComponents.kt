@@ -575,6 +575,7 @@ enum class SettingsSection {
     SECURITY,
     DEBUG,
     DATABASE,
+    CAVE_SYNC,
     DATA_MANAGEMENT,
     ABOUT,
 }

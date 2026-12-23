@@ -121,6 +121,9 @@ class DesktopPayanamDataLayer(
 
     override val scoreRollupTrigger: ScoreRollupTrigger = ScoreRollupTriggerJdbc(session, scoreChangeEventBus)
 
+    /** Fork-only: Cave sync runs over this session. */
+    override val syncPort: io.payanam.sync.SqlPort = SessionSqlPort(session)
+
     /**
      * The shared [RecurrenceManager], over this layer's own [tasks] and [taskOccurrences] - the same
      * implementation Android binds through `PortBindingsModule`.

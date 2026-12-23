@@ -479,6 +479,10 @@ fun SettingsScreenContent(
                     biometricActions = actions.biometricActions,
                 )
             }
+            SettingsCaveSyncCard(
+                expanded = expandedSection == SettingsSection.CAVE_SYNC,
+                onToggleExpanded = { expandedSection = expandedSection.toggle(SettingsSection.CAVE_SYNC) },
+            )
             DatabaseStatsSettingsSection(
                 expanded = expandedSection == SettingsSection.DATABASE,
                 onToggleExpanded = {

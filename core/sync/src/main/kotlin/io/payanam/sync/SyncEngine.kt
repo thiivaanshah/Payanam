@@ -21,6 +21,8 @@ data class SyncReport(
     val touchedTaskIds: Set<String>,
     /** ISO dates (yyyy-MM-dd) whose inputs changed: recompute those days. */
     val touchedDays: Set<String>,
+    /** task_occurrences rows that arrived (decrypted), so the app can run its own recurrence step for them. */
+    val appliedOccurrences: List<Map<String, Any?>> = emptyList(),
 )
 
 data class SyncStatus(
@@ -47,6 +49,15 @@ class SyncEngine(
     fun install() {
         SyncSchema.install(db)
         columnsCache.clear()
+    }
+
+    /** Cheap check (one query) that re-installs only when triggers are missing, e.g. after a migration. */
+    fun ensureInstalled() {
+        val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table'").map { it["name"] }.toSet()
+        val expected = SyncSchema.TABLES.count { it in tables } * 4
+        val present = db.query("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'sync\\_%' ESCAPE '\\'")
+            .single()["n"] as Long
+        if ("sync_state" !in tables || present.toInt() != expected) install()
     }
 
     /** Stores the server and the derived key in sync_state, inside the app's encrypted database. */
@@ -105,7 +116,7 @@ class SyncEngine(
                 "UPDATE sync_state SET last_sync_at = ?, last_error = NULL WHERE id = 1",
                 listOf(System.currentTimeMillis()),
             )
-            return SyncReport(pushed, pulled, applied, count("sync_parked"), touched.tasks, touched.days)
+            return SyncReport(pushed, pulled, applied, count("sync_parked"), touched.tasks, touched.days, touched.occurrences)
         } catch (e: Exception) {
             db.exec(
                 "UPDATE sync_state SET last_error = ? WHERE id = 1",
@@ -180,6 +191,7 @@ class SyncEngine(
     private class Touched {
         val tasks = mutableSetOf<String>()
         val days = mutableSetOf<String>()
+        val occurrences = mutableListOf<Map<String, Any?>>()
     }
 
     private fun decrypt(key: ByteArray, c: WireChange): Incoming = Incoming(
@@ -192,7 +204,7 @@ class SyncEngine(
         val known = changes.filter { it.t in order && tableExists(it.t) }
         val upserts = known.filter { it.op == "u" }.sortedBy { order.getValue(it.t) }
         val deletes = known.filter { it.op == "d" }.sortedByDescending { order.getValue(it.t) }
-        return withApplying { (upserts + deletes).count { applyOne(it, touched) } }
+        return (upserts + deletes).count { applyOne(it, touched) }
     }
 
     private fun retryParked(touched: Touched): Int {
@@ -205,17 +217,14 @@ class SyncEngine(
         if (parked.isEmpty()) return 0
         val sorted = parked.filter { it.op == "u" }.sortedBy { order[it.t] ?: Int.MAX_VALUE } +
             parked.filter { it.op == "d" }.sortedByDescending { order[it.t] ?: -1 }
-        return withApplying { sorted.count { applyOne(it, touched) } }
+        return sorted.count { applyOne(it, touched) }
     }
 
-    private fun <T> withApplying(block: () -> T): T = db.inTransaction {
-        db.exec("UPDATE sync_state SET applying = 1 WHERE id = 1")
-        val result = block()
-        db.exec("UPDATE sync_state SET applying = 0 WHERE id = 1")
-        result
-    }
-
-    /** Returns true when the change landed. A row that breaks a constraint is parked, never forced in. */
+    /**
+     * Returns true when the change landed. A row that breaks a constraint is parked, never forced in.
+     * One transaction per row, not SAVEPOINTs: Android's SQLiteSession treats any statement starting with
+     * ROLLBACK as "end the transaction", and its nested transactions fail the parent when a child fails.
+     */
     private fun applyOne(c: Incoming, touched: Touched): Boolean {
         val localAt = db.query("SELECT at FROM sync_outbox WHERE t = ? AND k = ?", listOf(c.t, c.k))
             .firstOrNull()?.get("at") as Long?
@@ -224,18 +233,20 @@ class SyncEngine(
             db.exec("DELETE FROM sync_parked WHERE t = ? AND k = ?", listOf(c.t, c.k))
             return false
         }
-        db.exec("SAVEPOINT sync_row")
         try {
-            val before = readRow(c.t, c.k)
-            if (c.op == "d") deleteRow(c.t, c.k) else upsertRow(c.t, c.data ?: error("upsert without data"))
-            db.exec("RELEASE sync_row")
-            db.exec("DELETE FROM sync_outbox WHERE t = ? AND k = ?", listOf(c.t, c.k))
-            db.exec("DELETE FROM sync_parked WHERE t = ? AND k = ?", listOf(c.t, c.k))
+            val before = db.inTransaction {
+                db.exec("UPDATE sync_state SET applying = 1 WHERE id = 1")
+                val before = readRow(c.t, c.k)
+                if (c.op == "d") deleteRow(c.t, c.k) else upsertRow(c.t, c.data ?: error("upsert without data"))
+                db.exec("UPDATE sync_state SET applying = 0 WHERE id = 1")
+                db.exec("DELETE FROM sync_outbox WHERE t = ? AND k = ?", listOf(c.t, c.k))
+                db.exec("DELETE FROM sync_parked WHERE t = ? AND k = ?", listOf(c.t, c.k))
+                before
+            }
             recordTouched(c.t, c.k, c.data, before, touched)
             return true
         } catch (e: Exception) {
-            db.exec("ROLLBACK TO sync_row")
-            db.exec("RELEASE sync_row")
+            // The transaction rolled back, applying flag included.
             db.exec(
                 "INSERT INTO sync_parked(t, k, op, at, dev, data, reason) VALUES(?, ?, ?, ?, ?, ?, ?) " +
                     "ON CONFLICT(t, k) DO UPDATE SET op = excluded.op, at = excluded.at, dev = excluded.dev, " +
@@ -278,6 +289,7 @@ class SyncEngine(
 
     private fun recordTouched(t: String, k: String, data: JsonObject?, before: Map<String, Any?>?, touched: Touched) {
         val after = data?.mapValues { jsonToValue(it.value) }
+        if (t == "task_occurrences" && after != null) touched.occurrences += after
         listOfNotNull(after, before).forEach { row ->
             when (t) {
                 "tasks" -> touched.tasks += keyValues(k).first() as String

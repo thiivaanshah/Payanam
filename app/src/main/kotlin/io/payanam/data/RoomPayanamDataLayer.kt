@@ -60,4 +60,6 @@ class RoomPayanamDataLayer(
     override val scoringConfig: ScoringConfigRepository,
     override val timeTrackingController: TimeTrackingController,
     override val timeTrackingWidgetRefresher: TimeTrackingWidgetRefresher,
+    /** Fork-only (Cave sync). */
+    override val syncPort: io.payanam.sync.SqlPort? = null,
 ) : PayanamDataLayer

@@ -177,6 +177,10 @@ class DatabaseSessionManager
                             .also { built = it }
                     // Force open so SQLCipher validation happens now (throws on wrong passphrase)
                     db.openHelper.writableDatabase
+                    // Fork-only (Cave sync): capture changes from the very first write of this session.
+                    // Never fatal: a sync problem must not keep the user out of their own data.
+                    runCatching { io.payanam.sync.SyncSchema.install(io.payanam.database.sync.RoomSqlPort { db }) }
+                        .onFailure { logger.e("DatabaseSessionManager.openDatabase", "Cave sync triggers not installed", it) }
                     synchronized(stateLock) {
                         openInFlight = false
                         if (closeRequested) {

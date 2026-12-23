@@ -186,6 +186,7 @@ class PayanamApp : Application() {
                     // Both ports are bound in `PortBindingsModule`; naming them makes the seam carry them.
                     timeTrackingController = dataLayerEntryPoint.timeTrackingController(),
                     timeTrackingWidgetRefresher = dataLayerEntryPoint.timeTrackingWidgetRefresher(),
+                    syncPort = io.payanam.database.sync.RoomSqlPort { sessionManager.requireDatabase() },
                 ),
             )
         } catch (e: Exception) {
